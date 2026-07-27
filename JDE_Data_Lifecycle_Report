@@ -135,6 +135,440 @@ function barChart(entries,{green=false,max=null,fmtVal=fmt}={}){
   });
   return wrap;
 }
+function donutWithLabelsCompact(entries, width=420, height=260){
+  const NS = 'http://www.w3.org/2000/svg';
+
+  const total =
+    entries.reduce((s,e)=>s+(Number(e.value)||0),0) || 1;
+
+  const svg = document.createElementNS(NS,'svg');
+
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.setAttribute('width','100%');
+  svg.setAttribute('height',height);
+  svg.style.maxWidth = width + 'px';
+  svg.style.overflow = 'visible';
+
+  const cx = width / 2;
+  const cy = height / 2 + 8;
+
+  const rOuter = 78;
+  const rInner = 44;
+
+  const rLine1 = rOuter + 4;
+  const rLine2 = rOuter + 18;
+
+  const leftLabelX = 18;
+  const rightLabelX = width - 18;
+
+  function polar(r, angle){
+    const rad = (angle - 90) * Math.PI / 180;
+    return {
+      x: cx + r * Math.cos(rad),
+      y: cy + r * Math.sin(rad)
+    };
+  }
+
+  function arcPath(startAngle, endAngle){
+    const p1 = polar(rOuter,startAngle);
+    const p2 = polar(rOuter,endAngle);
+    const p3 = polar(rInner,endAngle);
+    const p4 = polar(rInner,startAngle);
+
+    const largeArc =
+      endAngle - startAngle > 180 ? 1 : 0;
+
+    return [
+      `M ${p1.x} ${p1.y}`,
+      `A ${rOuter} ${rOuter} 0 ${largeArc} 1 ${p2.x} ${p2.y}`,
+      `L ${p3.x} ${p3.y}`,
+      `A ${rInner} ${rInner} 0 ${largeArc} 0 ${p4.x} ${p4.y}`,
+      'Z'
+    ].join(' ');
+  }
+
+  function shortLabel(label){
+    return String(label)
+      .replace('store data','Store')
+      .replace('dynamic calc','Dynamic Calc')
+      .replace('label only','Label Only')
+      .replace('never share','Never Share')
+      .replace('dynamic calc and store','Calc + Store');
+  }
+
+  let angle = 0;
+  const labelItems = [];
+
+  entries.forEach((e,i)=>{
+    const value = Number(e.value) || 0;
+    if(value <= 0) return;
+
+    const pct = value / total * 100;
+    const start = angle;
+    const end = angle + pct * 3.6;
+    const mid = (start + end) / 2;
+
+    const color =
+      e.color || PALETTE[i % PALETTE.length];
+
+    // slice
+    const path = document.createElementNS(NS,'path');
+    path.setAttribute('d',arcPath(start,end));
+    path.setAttribute('fill',color);
+    path.setAttribute('stroke','#fff');
+    path.setAttribute('stroke-width','1');
+    svg.appendChild(path);
+
+    const pA = polar(rLine1,mid);
+    const pB = polar(rLine2,mid);
+
+    const rightSide =
+      Math.cos((mid - 90) * Math.PI / 180) >= 0;
+
+    labelItems.push({
+      label: `${shortLabel(e.label)} ${pct.toFixed(1)}%`,
+      color,
+      side: rightSide ? 'right' : 'left',
+      anchorX: pA.x,
+      anchorY: pA.y,
+      elbowX: pB.x,
+      elbowY: pB.y,
+      targetY: pB.y
+    });
+
+    angle = end;
+  });
+
+  function layoutSide(side){
+    const items =
+      labelItems
+        .filter(x=>x.side === side)
+        .sort((a,b)=>a.targetY-b.targetY);
+
+    const minGap = 18;
+    const topY = 30;
+    const bottomY = height - 24;
+
+    for(let i=0;i<items.length;i++){
+      if(i === 0){
+        items[i].labelY = Math.max(topY, items[i].targetY);
+      }else{
+        items[i].labelY =
+          Math.max(items[i].targetY, items[i-1].labelY + minGap);
+      }
+    }
+
+    for(let i=items.length-1;i>=0;i--){
+      if(i === items.length-1){
+        items[i].labelY =
+          Math.min(bottomY, items[i].labelY);
+      }else{
+        items[i].labelY =
+          Math.min(items[i].labelY, items[i+1].labelY - minGap);
+      }
+    }
+
+    items.forEach(it=>{
+      it.labelX =
+        side === 'right' ? rightLabelX : leftLabelX;
+
+      it.textAnchor =
+        side === 'right' ? 'end' : 'start';
+
+      it.midX =
+        side === 'right'
+          ? it.labelX - 8
+          : it.labelX + 8;
+    });
+  }
+
+  layoutSide('left');
+  layoutSide('right');
+
+  // label lines + label text
+  labelItems.forEach(it=>{
+    const line = document.createElementNS(NS,'polyline');
+
+    line.setAttribute(
+      'points',
+      `${it.anchorX},${it.anchorY} ${it.elbowX},${it.elbowY} ${it.midX},${it.labelY}`
+    );
+    line.setAttribute('fill','none');
+    line.setAttribute('stroke',it.color);
+    line.setAttribute('stroke-width','1.2');
+    line.setAttribute('opacity','0.9');
+
+    svg.appendChild(line);
+
+    const txt = document.createElementNS(NS,'text');
+    txt.setAttribute('x',it.labelX);
+    txt.setAttribute('y',it.labelY + 4);
+    txt.setAttribute('text-anchor',it.textAnchor);
+    txt.setAttribute('font-size','11.5');
+    txt.setAttribute('font-weight','800');
+    txt.setAttribute('fill','#334155');
+
+    txt.textContent = it.label;
+
+    svg.appendChild(txt);
+  });
+
+  // center hole
+  const hole = document.createElementNS(NS,'circle');
+  hole.setAttribute('cx',cx);
+  hole.setAttribute('cy',cy);
+  hole.setAttribute('r',rInner - 1);
+  hole.setAttribute('fill','#fff');
+  svg.appendChild(hole);
+
+  // center total
+  const centerText = document.createElementNS(NS,'text');
+  centerText.setAttribute('x',cx);
+  centerText.setAttribute('y',cy + 7);
+  centerText.setAttribute('text-anchor','middle');
+  centerText.setAttribute('font-size','21');
+  centerText.setAttribute('font-weight','800');
+  centerText.setAttribute('fill','#141414');
+  centerText.textContent = fmt(total);
+  svg.appendChild(centerText);
+
+  return svg;
+}
+
+
+
+function donutWithLabels(entries, size=280, exclusiveMap = {}){
+  const NS = 'http://www.w3.org/2000/svg';
+
+  const total =
+    entries.reduce((s,e)=>s+(Number(e.value)||0),0) || 1;
+
+  const svg = document.createElementNS(NS,'svg');
+
+  // wider viewBox for left/right labels
+  svg.setAttribute(
+    'viewBox',
+    '-150 -40 ' + (size + 300) + ' ' + (size + 80)
+  );
+  svg.setAttribute('width','100%');
+  svg.setAttribute('height',size + 80);
+  svg.style.maxWidth = (size + 320) + 'px';
+  svg.style.overflow = 'visible';
+
+  const cx = size / 2;
+  const cy = size / 2;
+
+  const rOuter = size * 0.34;
+  const rInner = size * 0.20;
+
+  const rLine1 = rOuter + 4;
+  const rLine2 = rOuter + 22;
+
+  const leftLabelX  = cx - rOuter - 115;
+  const rightLabelX = cx + rOuter + 115;
+
+  function polar(r, angle){
+    const rad = (angle - 90) * Math.PI / 180;
+    return {
+      x: cx + r * Math.cos(rad),
+      y: cy + r * Math.sin(rad)
+    };
+  }
+
+  function arcPath(startAngle, endAngle){
+    const p1 = polar(rOuter,startAngle);
+    const p2 = polar(rOuter,endAngle);
+    const p3 = polar(rInner,endAngle);
+    const p4 = polar(rInner,startAngle);
+
+    const largeArc =
+      endAngle - startAngle > 180 ? 1 : 0;
+
+    return [
+      `M ${p1.x} ${p1.y}`,
+      `A ${rOuter} ${rOuter} 0 ${largeArc} 1 ${p2.x} ${p2.y}`,
+      `L ${p3.x} ${p3.y}`,
+      `A ${rInner} ${rInner} 0 ${largeArc} 0 ${p4.x} ${p4.y}`,
+      'Z'
+    ].join(' ');
+  }
+
+  function shortLabel(label){
+  return String(label)
+    .replace('store data','Store')
+    .replace('dynamic calc','Dynamic Calc')
+    .replace('label only','Label Only')
+    .replace('never share','Never Share')
+    .replace('dynamic calc and store','Calc + Store')
+    .replace('MegaBox Foot Traffic','MegaBox Foot Traffic')
+    .replace('Mainaland Foot Traffic','Mainland Foot Traffic')
+    .replace('Mainland Foot Traffic','Mainland Foot Traffic')
+    .replace('Sales Transaction / Snapshot','Sales Txn')
+    .replace('Reference / Mapping / Reporting','Reference')
+    .replace('Handover / Occupation Certificate','Handover / OC')
+    .replace('Contract / Subscription / Order','Contract / Order')
+    .replace('Customer / Relationship','Customer')
+    .replace('Unit / Property Master','Unit Master')
+    .replace('Fee / Charge / Payment','Fee / Payment')
+    .replace('Sales Service / Workflow','Service');
+}
+
+
+  let angle = 0;
+  const labelItems = [];
+
+  entries.forEach((e,i)=>{
+    const value = Number(e.value) || 0;
+    if(value <= 0) return;
+
+    const pct = value / total * 100;
+    const start = angle;
+    const end = angle + pct * 3.6;
+    const mid = (start + end) / 2;
+
+    const color =
+      e.color || PALETTE[i % PALETTE.length];
+
+    // donut slice
+    const path = document.createElementNS(NS,'path');
+    path.setAttribute('d',arcPath(start,end));
+    path.setAttribute('fill',color);
+    path.setAttribute('stroke','#fff');
+    path.setAttribute('stroke-width','1');
+    svg.appendChild(path);
+
+    const pA = polar(rLine1,mid);
+    const pB = polar(rLine2,mid);
+
+    const rightSide = Math.cos((mid - 90) * Math.PI / 180) >= 0;
+
+    const owner = exclusiveMap[e.label];
+
+    let textColor = '#334155';
+    let weight = '700';
+
+    if(owner === 'kiss'){
+      textColor = '#2563eb';
+      weight = '800';
+    }else if(owner === 'mysoft'){
+      textColor = '#1e9e5a';
+      weight = '800';
+    }
+
+    labelItems.push({
+      label: `${shortLabel(e.label)} ${pct.toFixed(1)}%`,
+      value,
+      pct,
+      color,
+      side: rightSide ? 'right' : 'left',
+      anchorX: pA.x,
+      anchorY: pA.y,
+      elbowX: pB.x,
+      elbowY: pB.y,
+      targetY: pB.y,
+      textColor,
+      weight
+    });
+
+    angle = end;
+  });
+
+  // avoid label overlap by stacking per side
+  function layoutSide(side){
+    const items =
+      labelItems
+        .filter(x=>x.side === side)
+        .sort((a,b)=>a.targetY-b.targetY);
+
+    const minGap = 16;
+    const topY = 18;
+    const bottomY = size - 18;
+
+    // forward pass
+    for(let i=0;i<items.length;i++){
+      if(i === 0){
+        items[i].labelY = Math.max(topY, items[i].targetY);
+      }else{
+        items[i].labelY =
+          Math.max(items[i].targetY, items[i-1].labelY + minGap);
+      }
+    }
+
+    // backward pass if overflow
+    for(let i=items.length-1;i>=0;i--){
+      if(i === items.length-1){
+        items[i].labelY = Math.min(bottomY, items[i].labelY);
+      }else{
+        items[i].labelY =
+          Math.min(items[i].labelY, items[i+1].labelY - minGap);
+      }
+    }
+
+    items.forEach(it=>{
+      it.labelX = side === 'right' ? rightLabelX : leftLabelX;
+      it.textAnchor = side === 'right' ? 'start' : 'end';
+      it.midX = side === 'right'
+        ? it.labelX - 8
+        : it.labelX + 8;
+    });
+  }
+
+  layoutSide('left');
+  layoutSide('right');
+
+  // draw label lines and text after layout
+  labelItems.forEach(it=>{
+    const line = document.createElementNS(NS,'polyline');
+
+    line.setAttribute(
+      'points',
+      `${it.anchorX},${it.anchorY} ${it.elbowX},${it.elbowY} ${it.midX},${it.labelY}`
+    );
+    line.setAttribute('fill','none');
+    line.setAttribute('stroke',it.color);
+    line.setAttribute('stroke-width','1.1');
+    line.setAttribute('opacity','0.85');
+
+    svg.appendChild(line);
+
+    const txt = document.createElementNS(NS,'text');
+    txt.setAttribute('x',it.labelX);
+    txt.setAttribute('y',it.labelY + 3);
+    txt.setAttribute('text-anchor',it.textAnchor);
+    txt.setAttribute('font-size','9');
+    txt.setAttribute('font-weight',it.weight);
+    txt.setAttribute('fill',it.textColor);
+
+    txt.textContent = it.label;
+
+    svg.appendChild(txt);
+  });
+
+  // center white hole
+  const hole = document.createElementNS(NS,'circle');
+  hole.setAttribute('cx',cx);
+  hole.setAttribute('cy',cy);
+  hole.setAttribute('r',rInner - 1);
+  hole.setAttribute('fill','#fff');
+  svg.appendChild(hole);
+
+  // center total
+  const centerText = document.createElementNS(NS,'text');
+  centerText.setAttribute('x',cx);
+  centerText.setAttribute('y',cy + 7);
+  centerText.setAttribute('text-anchor','middle');
+  centerText.setAttribute('font-size','22');
+  centerText.setAttribute('font-weight','800');
+  centerText.setAttribute('fill','#141414');
+  centerText.textContent = fmt(total);
+  svg.appendChild(centerText);
+
+  return svg;
+}
+
+
+
+
 function donut(entries,size=180){
   const total=entries.reduce((s,e)=>s+e.value,0)||1;
   const R=size/2,r=R*0.62;let a=-Math.PI/2;
@@ -276,7 +710,7 @@ function renderOverview(){
   c1.appendChild(chips);
   const c2=el('div','card');c2.appendChild(el('h4',null,'Feed Sources into EPM'));
   const fs=Object.entries(D.feedSource).map(([label,value],i)=>({label,value,color:PALETTE[i%PALETTE.length]}));
-  const pw=el('div');pw.style.textAlign='center';pw.appendChild(donut(fs,190));c2.appendChild(pw);c2.appendChild(legend(fs));
+  const pw=el('div');pw.style.textAlign='center';pw.appendChild(donutWithLabels(fs,280));c2.appendChild(pw);c2.appendChild(legend(fs));
   g.appendChild(c1);g.appendChild(c2);v.appendChild(g);
 }
 function flowSvg(){
@@ -343,56 +777,44 @@ function flowSvg(){
    
    
    <line x1="360" y1="60" x2="210" y2="108" stroke="#64748b" stroke-width="2" marker-end="url(#ah)"/>
-   <text x="288" y="74" text-anchor="middle" font-size="10.5" font-weight="600" fill="#475569">${k.hk} loaded</text>
+   <text x="292" y="72" text-anchor="middle" font-size="10.5" font-weight="600" fill="#475569" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round" transform="rotate(-18 292 72)">${k.hk} loaded</text>
    <line x1="360" y1="143" x2="210" y2="133" stroke="#64748b" stroke-width="2" marker-end="url(#ah)"/>
-   <text x="288" y="152" text-anchor="middle" font-size="10.5" font-weight="600" fill="#475569">${k.ml} loaded</text>
-   <line x1="520" y1="231" x2="756" y2="250" stroke="#64748b" stroke-width="2" marker-end="url(#ah)"/>
+   <text x="292" y="130" text-anchor="middle" font-size="10.5" font-weight="600" fill="#475569" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round" transform="rotate(4 292 130)">${k.ml} loaded</text>
+   <line x1="520" y1="231" x2="750" y2="258" stroke="#64748b" stroke-width="2" marker-end="url(#ah)"/>
    <g style="cursor:pointer" onclick="feedJump('MySoft')" transform="rotate(4.6 636 232)"><title>View MySoft feed detail (To_EPM)</title><rect x="609" y="224" width="54" height="15" rx="7.5" fill="#e6f6ee" stroke="#1e9e5a" stroke-width="1"/><text x="636" y="234.5" text-anchor="middle" font-size="9" font-weight="700" fill="#1e7e46" style="pointer-events:none;text-decoration:underline">${ms} feeds</text></g>
-   <line x1="520" y1="291" x2="756" y2="258" stroke="#64748b" stroke-width="2" marker-end="url(#ah)"/>
+   <line x1="520" y1="291" x2="750" y2="272" stroke="#64748b" stroke-width="2" marker-end="url(#ah)"/>
    <g style="cursor:pointer" onclick="feedJump('KiSS')" transform="rotate(-8 636 267)"><title>View KiSS feed detail (To_EPM)</title><rect x="609" y="259" width="54" height="15" rx="7.5" fill="#e7f0fc" stroke="#2563eb" stroke-width="1"/><text x="636" y="269.5" text-anchor="middle" font-size="9" font-weight="700" fill="#1d4ed8" style="pointer-events:none;text-decoration:underline">${ks} feeds</text></g>
-   <line x1="520" y1="351" x2="756" y2="270" stroke="#64748b" stroke-width="2" marker-end="url(#ah)"/>
+   <line x1="520" y1="351" x2="750" y2="286" stroke="#64748b" stroke-width="2" marker-end="url(#ah)"/>
    <g style="cursor:pointer" onclick="feedJump('MegaBox Foot Traffic')" transform="rotate(-19 636 303)"><title>View MegaBox Foot Traffic feed detail (To_EPM)</title><rect x="611" y="295" width="50" height="15" rx="7.5" fill="#e7f0fc" stroke="#2563eb" stroke-width="1"/><text x="636" y="305.5" text-anchor="middle" font-size="9" font-weight="700" fill="#1d4ed8" style="pointer-events:none;text-decoration:underline">${mb} feed</text></g>
-   <line x1="520" y1="411" x2="756" y2="282" stroke="#64748b" stroke-width="2" marker-end="url(#ah)"/>
+   <line x1="520" y1="411" x2="750" y2="298" stroke="#64748b" stroke-width="2" marker-end="url(#ah)"/>
    <g style="cursor:pointer" onclick="feedJump('Mainaland')" transform="rotate(-29 636 340)"><title>View Mainland Foot Traffic feed detail (To_EPM)</title><rect x="611" y="332" width="50" height="15" rx="7.5" fill="#e6f6ee" stroke="#1e9e5a" stroke-width="1"/><text x="636" y="342.5" text-anchor="middle" font-size="9" font-weight="700" fill="#1e7e46" style="pointer-events:none;text-decoration:underline">${mn} feed</text></g>
 <!-- JDE HK -> EPM -->
 <line
     x1="520"
     y1="80"
-    x2="756"
+    x2="750"
     y2="235"
-    stroke="#d81f2a"
-    stroke-width="2.5"
-    marker-end="url(#ahr)"/>
+    stroke="#64748b"
+    stroke-width="2"
+    marker-end="url(#ah)"/>
 
-<text
-    x="605"
-    y="125"
-    font-size="12"
-    font-weight="700"
-    fill="#d81f2a"
-    transform="rotate(33 610 145)">
-    HK : ${fmt(jh)} feeds (${pct(jh)})
-</text>
+<g style="cursor:pointer" onclick="feedJump('JDE HK')" transform="rotate(34 615 144)"><title>View JDE HK feed detail (To_EPM)</title>
+<rect x="542" y="135" width="146" height="18" rx="9" fill="#e7f0fc" stroke="#2563eb" stroke-width="1.2"/>
+<text x="615" y="147.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1d4ed8" style="pointer-events:none;text-decoration:underline">HK : ${fmt(jh)} feeds (${pct(jh)})</text></g>
 
 <!-- JDE ML -> EPM -->
 <line
     x1="520"
     y1="145"
-    x2="756"
-    y2="250"
-    stroke="#d81f2a"
-    stroke-width="2.5"
-    marker-end="url(#ahr)"/>
+    x2="750"
+    y2="245"
+    stroke="#64748b"
+    stroke-width="2"
+    marker-end="url(#ah)"/>
 
-<text
-    x="605"
-    y="180"
-    font-size="12"
-    font-weight="700"
-    fill="#d81f2a"
-    transform="rotate(23 620 195)">
-    ML : ${fmt(jm)} feeds (${pct(jm)})
-</text>
+<g style="cursor:pointer" onclick="feedJump('JDE ML')" transform="rotate(23.5 615 186)"><title>View JDE ML feed detail (To_EPM)</title>
+<rect x="542" y="177" width="146" height="18" rx="9" fill="#e6f6ee" stroke="#1e9e5a" stroke-width="1.2"/>
+<text x="615" y="189.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1e7e46" style="pointer-events:none;text-decoration:underline">ML : ${fmt(jm)} feeds (${pct(jm)})</text></g>
 <!-- MySoft -> Corporate DWH -->
 <line
     x1="360"
@@ -404,12 +826,17 @@ function flowSvg(){
     marker-end="url(#ah)"/>
 
 <text
-    x="275"
-    y="185"
+    x="278"
+    y="176"
     text-anchor="middle"
     font-size="10.5"
     font-weight="600"
-    fill="#475569">
+    fill="#475569"
+    stroke="#ffffff"
+    stroke-width="3.5"
+    paint-order="stroke"
+    stroke-linejoin="round"
+    transform="rotate(29 278 176)">
     ${D.mysoft.tables} loaded
 </text>
 
@@ -424,12 +851,17 @@ function flowSvg(){
     marker-end="url(#ah)"/>
 
 <text
-    x="270"
-    y="245"
+    x="278"
+    y="242"
     text-anchor="middle"
     font-size="10.5"
     font-weight="600"
-    fill="#475569">
+    fill="#475569"
+    stroke="#ffffff"
+    stroke-width="3.5"
+    paint-order="stroke"
+    stroke-linejoin="round"
+    transform="rotate(38 278 242)">
     ${D.kiss.tables} loaded
 </text>
 
@@ -544,6 +976,71 @@ function renderDwh(){
 
 // ================= FIELD LEVEL =================
 let fieldState={sys:'HK'};
+function buildTableDescMap(){
+  const map = {};
+
+  function add(name, desc){
+    name = String(name || '').trim();
+    desc = String(desc || '').trim();
+
+    if(!name || !desc || desc === '—') return;
+
+    // avoid treating column code as table desc
+    if(desc.length < 8 && /^[A-Z0-9_]+$/.test(desc)) return;
+
+    if(!map[name]){
+      map[name] = desc;
+    }
+  }
+
+  function scanRows(rows){
+    if(!Array.isArray(rows)) return;
+
+    rows.forEach(r=>{
+      // object style
+      if(r && typeof r === 'object' && !Array.isArray(r)){
+        add(
+          r.name || r.table || r.Table || r.TABLE_NAME,
+          r.desc || r.description || r.Description || r.TABLE_DESC
+        );
+      }
+
+      // array style, common format:
+      // [Table, Description, Type, Report/Module, Category, Cols]
+      if(Array.isArray(r)){
+        add(r[0], r[1]);
+      }
+    });
+  }
+
+  // common locations in this report
+  scanRows(D.notLoaded);
+
+  if(D.loadedTables) scanRows(D.loadedTables);
+  if(D.jdeTables) scanRows(D.jdeTables);
+  if(D.jdeFull) scanRows(D.jdeFull);
+  if(D.tableList) scanRows(D.tableList);
+  if(D.tables) scanRows(D.tables);
+
+  // auto scan nested arrays, but skip field-level rows
+  Object.entries(D).forEach(([key,val])=>{
+    const k = key.toLowerCase();
+
+    if(k.includes('field')) return;
+
+    if(Array.isArray(val)){
+      scanRows(val);
+    }
+
+    if(val && typeof val === 'object' && !Array.isArray(val)){
+      Object.values(val).forEach(v=>{
+        if(Array.isArray(v)) scanRows(v);
+      });
+    }
+  });
+
+  return map;
+}
 function renderField(){
   const v=$('#field');v.innerHTML='';
   v.appendChild(el('h2',null,'Field Level Detail'));
@@ -562,7 +1059,31 @@ function renderField(){
     const all=el('option',null,'(all tables)');all.value='';tsel.appendChild(all);
     tables.forEach(t=>{const o=el('option',null,t);o.value=t;tsel.appendChild(o);});
     if(fieldState.table && tables.includes(fieldState.table)) tsel.value=fieldState.table;
-    const apply=()=>{const t=tsel.value;const r=t?rows.filter(x=>x[0]===t):rows;makeTable(cont,D.fieldCols,r,{});};
+    const apply=()=>{
+  const t = tsel.value;
+  const r = t ? rows.filter(x=>x[0]===t) : rows;
+
+  const tableDescMap = buildTableDescMap();
+
+  const fieldColsWithTableDesc = [
+    D.fieldCols[0],       // Table
+    'Table Desc',         // new column
+    ...D.fieldCols.slice(1)
+  ];
+
+  const rowsWithTableDesc = r.map(x=>[
+    x[0],                              // Table
+    tableDescMap[x[0]] || '—',         // Table Desc
+    ...x.slice(1)                      // original remaining columns
+  ]);
+
+  makeTable(
+    cont,
+    fieldColsWithTableDesc,
+    rowsWithTableDesc,
+    {}
+  );
+};
     tsel.onchange=apply;apply();
   }
   fieldState.draw=draw;draw();
@@ -586,9 +1107,29 @@ function renderEpm(){
   v.appendChild(kp);
   const g=el('div','grid3');
   // storage donut
-  const c1=el('div','card');c1.appendChild(el('h4',null,'EPM Data Storage Type'));
-  const se=Object.entries(D.epmStorage).map(([label,value],i)=>({label,value,color:PALETTE[i%PALETTE.length]}));
-  const dw=el('div');dw.style.textAlign='center';dw.appendChild(donut(se));c1.appendChild(dw);c1.appendChild(legend(se));
+// storage donut with outside labels
+const c1 = el('div','card');
+c1.appendChild(el('h4',null,'EPM Data Storage Type'));
+
+const se = Object.entries(D.epmStorage)
+  .map(([label,value],i)=>({
+    label,
+    value,
+    color: PALETTE[i % PALETTE.length]
+  }));
+
+const dw = el('div');
+dw.style.textAlign = 'center';
+
+// use donut with label
+dw.appendChild(
+  donutWithLabelsCompact(se,420,260)
+);
+
+c1.appendChild(dw);
+
+// keep legend below
+c1.appendChild(legend(se));
   // feed source
   const totalFeeds =Object.values(D.feedSource).reduce((a,b)=>a+b,0);
   const c2=el('div','card');c2.appendChild(el('h4',null,'Feeds by Source'));
@@ -663,6 +1204,309 @@ const nlTotal = D.notLoaded.length;
 }
 
 // ================= OTHER SOURCES (KiSS / MySoft) =================
+function categoryLegend(entries, exclusiveMap={}){
+  const w = el('div','legend');
+
+  const total =
+    entries.reduce((s,e)=>s+(Number(e.value)||0),0) || 1;
+
+  entries.forEach((e,i)=>{
+    const pct =
+      ((Number(e.value)||0) / total * 100).toFixed(1);
+
+    const s = el('span');
+
+    const d = el('span','dot');
+    d.style.background = e.color || PALETTE[i % PALETTE.length];
+
+    s.appendChild(d);
+
+    const ownership = exclusiveMap[e.label];
+
+    if(ownership === 'kiss'){
+      s.style.color = '#2563eb';      // KiSS only = blue
+      s.style.fontWeight = '800';
+    }else if(ownership === 'mysoft'){
+      s.style.color = '#1e9e5a';      // MySoft only = green
+      s.style.fontWeight = '800';
+    }else{
+      s.style.color = '#64748b';      // both systems = normal grey
+      s.style.fontWeight = '500';
+    }
+
+    s.appendChild(
+      document.createTextNode(
+        `${e.label} · ${fmt(e.value)} (${pct}%)`
+      )
+    );
+
+    w.appendChild(s);
+  });
+
+  return w;
+}
+function getSourceRows(src){
+  const source = String(src || '').toLowerCase();
+
+  const expectedCount =
+    source.includes('kiss')
+      ? D.kiss.tables
+      : D.mysoft.tables;
+
+  const candidates = [];
+
+  Object.entries(D).forEach(([key,val])=>{
+
+    if(Array.isArray(val)){
+      candidates.push({key,rows:val});
+    }
+
+    if(val && typeof val === 'object' && !Array.isArray(val)){
+      Object.entries(val).forEach(([subKey,subVal])=>{
+        if(Array.isArray(subVal)){
+          candidates.push({
+            key:key + '.' + subKey,
+            rows:subVal
+          });
+        }
+      });
+    }
+
+  });
+
+  function getName(r){
+    if(Array.isArray(r)) return String(r[0] || '');
+    return String(
+      r.table ||
+      r.name ||
+      r.Table ||
+      r.TABLE_NAME ||
+      ''
+    );
+  }
+
+  function getDesc(r){
+    if(Array.isArray(r)) return String(r[1] || '');
+    return String(
+      r.desc ||
+      r.description ||
+      r.Description ||
+      r.TABLE_DESC ||
+      ''
+    );
+  }
+
+  function scoreCandidate(c){
+    const key = c.key.toLowerCase();
+    const rows = c.rows || [];
+    let score = 0;
+
+    if(rows.length === expectedCount) score += 100;
+    if(key.includes(source)) score += 80;
+    if(key.includes('table')) score += 30;
+    if(key.includes('row')) score += 20;
+    if(key.includes('list')) score += 20;
+
+    const sample = rows.slice(0,10);
+    const hasDesc =
+      sample.filter(r=>getDesc(r).length > 5).length;
+
+    const hasTable =
+      sample.filter(r=>getName(r).length > 0).length;
+
+    score += hasDesc * 5;
+    score += hasTable * 3;
+
+    return score;
+  }
+
+  const best =
+    candidates
+      .map(c=>({...c,score:scoreCandidate(c)}))
+      .sort((a,b)=>b.score-a.score)[0];
+
+  console.log(
+    'Source rows detected:',
+    source,
+    best ? best.key : 'not found',
+    best ? best.rows.length : 0,
+    best
+  );
+
+  return best ? best.rows : [];
+}
+
+function getTableName(r){
+  if(Array.isArray(r)) return r[0] || '';
+  return r.table || r.name || r.Table || r.TABLE_NAME || '';
+}
+
+function getTableDesc(r){
+  if(Array.isArray(r)) return r[1] || '';
+  return r.desc || r.description || r.Description || r.TABLE_DESC || '';
+}
+
+function getRowRecords(r){
+  if(Array.isArray(r)) return Number(r[2]) || 0;
+  return Number(
+    r.rows ||
+    r.rowRecords ||
+    r.RowRecords ||
+    r['Row Records'] ||
+    r.records ||
+    0
+  ) || 0;
+}
+
+function classifySourceTable(row){
+  const name = getTableName(row).toLowerCase();
+  const desc = getTableDesc(row).toLowerCase();
+  const text = name + ' ' + desc;
+
+  if(
+    text.includes('subsidy')
+  ){
+    return 'Subsidy';
+  }
+
+  if(
+    text.includes('contract') ||
+    text.includes('subscription') ||
+    text.includes('reservation') ||
+    text.includes('order')
+  ){
+    return 'Contract / Subscription / Order';
+  }
+
+  if(
+    text.includes('handover') ||
+    text.includes('move-in') ||
+    text.includes('move in') ||
+    text.includes('occupation certificate') ||
+    text.includes('certificate') ||
+    text.includes('oc ')
+  ){
+    return 'Handover / Occupation Certificate';
+  }
+
+  if(
+    text.includes('fee') ||
+    text.includes('charge') ||
+    text.includes('payment')
+  ){
+    return 'Fee / Charge / Payment';
+  }
+
+  if(
+    text.includes('customer') ||
+    text.includes('cust') ||
+    text.includes('relationship') ||
+    text.includes('related-party') ||
+    text.includes('related party')
+  ){
+    return 'Customer / Relationship';
+  }
+
+  if(
+    text.includes('unit') ||
+    text.includes('room') ||
+    text.includes('flat') ||
+    text.includes('property unit')
+  ){
+    return 'Unit / Property Master';
+  }
+
+  if(
+    text.includes('service') ||
+    text.includes('workflow') ||
+    text.includes('request') ||
+    text.includes('processing')
+  ){
+    return 'Sales Service / Workflow';
+  }
+
+  if(
+    text.includes('sales') ||
+    text.includes('sale') ||
+    text.includes('transaction') ||
+    text.includes('settlement') ||
+    text.includes('deal') ||
+    text.includes('snapshot') ||
+    text.includes('historical') ||
+    text.includes('trade')
+  ){
+    return 'Sales Transaction / Snapshot';
+  }
+
+  if(
+    text.includes('reference') ||
+    text.includes('master') ||
+    text.includes('type') ||
+    text.includes('mapping') ||
+    text.includes('dataset') ||
+    text.includes('reporting')
+  ){
+    return 'Reference / Mapping / Reporting';
+  }
+
+  return 'Other';
+}
+
+function sourceCategoryEntries(rows,{metric='tables'}={}){
+  const m = {};
+
+  rows.forEach(r=>{
+    const cat = classifySourceTable(r);
+
+    if(metric === 'rows'){
+      m[cat] = (m[cat] || 0) + getRowRecords(r);
+    }else{
+      m[cat] = (m[cat] || 0) + 1;
+    }
+  });
+
+  return Object.entries(m)
+    .sort((a,b)=>b[1]-a[1])
+    .map(([label,value],i)=>({
+      label,
+      value,
+      color: PALETTE[i % PALETTE.length]
+    }));
+}
+
+function categoryPieCard(title, rows, metricLabel='tables', exclusiveMap = {}){
+  const card = el('div','card');
+  card.appendChild(el('h4',null,title));
+
+  const entries =
+    sourceCategoryEntries(rows,{metric:'tables'})
+      .filter(e=>e.value > 0);
+
+  const dw = el('div');
+  dw.style.textAlign = 'center';
+  dw.appendChild(donutWithLabels(entries,220,exclusiveMap));
+
+  card.appendChild(dw);
+
+  // use special legend color:
+  // KiSS only = blue, MySoft only = green, both = grey
+  card.appendChild(
+    categoryLegend(entries, exclusiveMap)
+  );
+
+  const total =
+    entries.reduce((s,e)=>s+(Number(e.value)||0),0);
+
+  card.appendChild(
+    el(
+      'div',
+      'count-note',
+      `Based on table descriptions. Total ${fmt(total)} ${metricLabel} classified by business data category.`
+    )
+  );
+
+  return card;
+}
 function renderSources(){
   const v=$('#sources');v.innerHTML='';
   v.appendChild(el('h2',null,'Other DWH Sources — KiSS & MySoft'));
@@ -679,11 +1523,68 @@ function renderSources(){
   });
   v.appendChild(kp);
   // feed contribution vs JDE (from To_EPM feedSource)
+  const totalFeedSource =Object.values(D.feedSource).reduce((a,b)=>a+b,0);
   const fs=D.feedSource||{};
   const feedBar=el('div','card');feedBar.appendChild(el('h4',null,'Feed Records into EPM by Source (To_EPM)'));
-  feedBar.appendChild(barChart(Object.entries(fs).map(([label,value],i)=>({label,value,color:PALETTE[i%PALETTE.length]}))));
+  feedBar.appendChild(barChart(Object.entries(fs).map(([label,value],i)=>({label,value,disp:`${fmt(value)} (${(value/totalFeedSource*100).toFixed(1)}%)`,color:PALETTE[i%PALETTE.length]}))));
   feedBar.appendChild(el('div','count-note','Of '+fmt(D.kpi.feeds)+' EPM feed records: JDE ML dominates, while KiSS ('+(fs['KiSS']||0)+') and MySoft ('+(fs['MySoft']||0)+') supply the operational/property data JDE does not hold.'));
   v.appendChild(feedBar);
+// KiSS By Category
+const catGrid = el('div','grid2');
+
+const kissRows = getSourceRows('kiss');
+const mysoftRows = getSourceRows('mysoft');
+
+const kissEntries =
+  sourceCategoryEntries(kissRows,{metric:'tables'})
+    .filter(e=>e.value > 0);
+
+const mysoftEntries =
+  sourceCategoryEntries(mysoftRows,{metric:'tables'})
+    .filter(e=>e.value > 0);
+
+const kissCatSet =
+  new Set(kissEntries.map(e=>e.label));
+
+const mysoftCatSet =
+  new Set(mysoftEntries.map(e=>e.label));
+
+const exclusiveMap = {};
+
+kissCatSet.forEach(cat=>{
+  if(!mysoftCatSet.has(cat)){
+    exclusiveMap[cat] = 'kiss';
+  }
+});
+
+mysoftCatSet.forEach(cat=>{
+  if(!kissCatSet.has(cat)){
+    exclusiveMap[cat] = 'mysoft';
+  }
+});
+
+catGrid.appendChild(
+  categoryPieCard(
+    'KiSS Loaded Tables by Data Category',
+    kissRows,
+    'tables',
+    exclusiveMap
+  )
+);
+
+catGrid.appendChild(
+  categoryPieCard(
+    'MySoft Loaded Tables by Data Category',
+    mysoftRows,
+    'tables',
+    exclusiveMap
+  )
+);
+
+v.appendChild(catGrid);
+
+
+
   // per-source detail
   srcs.forEach(s=>{
     v.appendChild(el('h3',null,s.name+' — '+s.d.tables+' tables · '+s.d.fields+' columns · '+fmt(s.d.rowRecords)+' rows'));
@@ -827,20 +1728,29 @@ function renderEpmAccount(){
     +'GEN cells shown as code / Account Alias.'));
 
   // ---- search controls ----
-  const ctr=el('div','controls');ctr.style.flexWrap='wrap';
+  const ctr=el('div','controls');ctr.style.flexDirection='column';ctr.style.alignItems='stretch';ctr.style.gap='12px';
   // Box 1 — Alias / Account (GEN hierarchy expansion)
-  const inp=el('input');inp.type='text';inp.placeholder='Account Alias or Account code';inp.id='epmacct-search';inp.style.minWidth='260px';
+  const inp=el('input');inp.type='text';inp.placeholder='Account Alias or Account code';inp.id='epmacct-search';inp.style.minWidth='260px';inp.style.flex='1';
   // Box 2 — Account / Alias / Data Storage (row-field match)
-  const inp2=el('input');inp2.type='text';inp2.placeholder='Account / Alias / Data Storage';inp2.id='epmacct-fieldsearch';inp2.style.minWidth='260px';
+  const inp2=el('input');inp2.type='text';inp2.placeholder='Account / Alias / Data Storage';inp2.id='epmacct-fieldsearch';inp2.style.minWidth='260px';inp2.style.flex='1';
   const btn=el('button');btn.textContent='Search';
   btn.style.cssText='background:var(--accent);color:#fff;border:none;padding:8px 18px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer';
   const clr=el('button');clr.textContent='Show all';
   clr.style.cssText='background:#eef1f6;color:#334;border:1px solid #d5dbe6;padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer';
   const exp=el('button');exp.textContent='⬇ Export Excel';
   exp.style.cssText='background:#1e9e5a;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer';
-  ctr.appendChild(el('span','pill','Alias / Account:'));ctr.appendChild(inp);
-  ctr.appendChild(el('span','pill','Account / Alias / Storage:'));ctr.appendChild(inp2);
-  ctr.appendChild(btn);ctr.appendChild(clr);ctr.appendChild(exp);
+  // Row 1 — Search By Parent Account (hierarchy expansion)
+  const row1=el('div');row1.style.cssText='display:flex;align-items:center;gap:10px';
+  const lab1=el('div');lab1.textContent='Search By Parent Account:';lab1.style.cssText='width:190px;flex-shrink:0;font-weight:700';
+  row1.appendChild(lab1);row1.appendChild(el('span','pill','Alias / Account'));row1.appendChild(inp);
+  // Row 2 — Search By Exact Account (row-field match)
+  const row2=el('div');row2.style.cssText='display:flex;align-items:center;gap:10px';
+  const lab2=el('div');lab2.textContent='Search By Exact Account:';lab2.style.cssText='width:190px;flex-shrink:0;font-weight:700';
+  row2.appendChild(lab2);row2.appendChild(el('span','pill','Account / Alias / Storage:'));row2.appendChild(inp2);
+  // Row 3 — action buttons
+  const row3=el('div');row3.style.cssText='display:flex;align-items:center;gap:10px';
+  row3.appendChild(btn);row3.appendChild(clr);row3.appendChild(exp);
+  ctr.appendChild(row1);ctr.appendChild(row2);ctr.appendChild(row3);
   v.appendChild(ctr);
 
   // typeahead datalist — aliases + account codes (for box 1)
